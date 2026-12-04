@@ -2,7 +2,7 @@ name: Bot ARD
 
 on:
   schedule:
-    - cron: "0 6 * * 5"
+    - cron: "1 23 * * *"
   workflow_dispatch:
 
 jobs:
