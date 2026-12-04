@@ -7,7 +7,7 @@ on:
 
 jobs:
   reservation:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Récupérer le code
@@ -18,10 +18,14 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Installer les dépendances
+      - name: Installer les dépendances Python
         run: |
           pip install -r requirements.txt
-          playwright install --with-deps chromium
+
+      - name: Installer Chromium
+        run: |
+          playwright install chromium
+          playwright install-deps chromium
 
       - name: Lancer le bot
         env:
