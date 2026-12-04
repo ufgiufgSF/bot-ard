@@ -19,6 +19,12 @@ JOURS_AUTORISES = {
     4: "Vendredi"
 }
 
+# Vérification du petit carré toutes les 2 secondes
+INTERVALLE_VERIFICATION = 2
+
+# Temps maximum d'attente du petit carré
+TEMPS_MAX_ATTENTE_CASE = 600
+
 
 # ============================================================
 # OUTILS
@@ -516,12 +522,10 @@ def trouver_cellule(ligne_midi, date_element):
 
 def trouver_carre_gris(cellule):
 
-    print()
-    print(
-        "Recherche du petit carré gris..."
-    )
+    # ========================================================
+    # CHECKBOX CLASSIQUE
+    # ========================================================
 
-    # Checkbox classique
     checkbox = cellule.locator(
         "input[type='checkbox']"
     )
@@ -543,7 +547,10 @@ def trouver_carre_gris(cellule):
         except:
             pass
 
-    # Éléments interactifs
+    # ========================================================
+    # ELEMENTS INTERACTIFS
+    # ========================================================
+
     elements = cellule.locator(
         "button, label, a, "
         "[role='checkbox'], "
@@ -635,7 +642,10 @@ def trouver_carre_gris(cellule):
 
         return candidats[0][1]
 
-    # Recherche générale
+    # ========================================================
+    # RECHERCHE GENERALE
+    # ========================================================
+
     tous = cellule.locator("*")
 
     for i in range(tous.count()):
@@ -686,30 +696,103 @@ def trouver_carre_gris(cellule):
         except:
             pass
 
+    return None
+
+
+# ============================================================
+# ATTENDRE L'APPARITION DU PETIT CARRE
+# ============================================================
+
+def attendre_carre_gris(
+    page,
+    cellule,
+    timeout=TEMPS_MAX_ATTENTE_CASE
+):
+
+    print()
+    print("========================================")
+    print("ATTENTE DU PETIT CARRE")
+    print("========================================")
+
     print(
-        "Petit carré introuvable."
+        f"Vérification toutes les {INTERVALLE_VERIFICATION} secondes."
     )
 
-    try:
+    print(
+        f"Temps maximum : {timeout} secondes."
+    )
 
-        cellule.screenshot(
-            path="cellule_debug.png"
-        )
+    debut = time.time()
 
-        with open(
-            "cellule_debug.html",
-            "w",
-            encoding="utf-8"
-        ) as f:
+    dernier_message = 0
 
-            f.write(
-                cellule.inner_html()
+    while True:
+
+        temps_ecoule = time.time() - debut
+
+        if temps_ecoule >= timeout:
+
+            print()
+            print(
+                "Temps maximum d'attente atteint."
             )
 
-    except:
-        pass
+            capture(
+                page,
+                "carre_non_disponible.png"
+            )
 
-    return None
+            return None
+
+        try:
+
+            # Recherche du carré
+            carre = trouver_carre_gris(
+                cellule
+            )
+
+            if carre:
+
+                try:
+
+                    if carre.is_visible():
+
+                        print()
+                        print(
+                            "Petit carré disponible."
+                        )
+
+                        return carre
+
+                except:
+                    pass
+
+        except Exception as e:
+
+            print(
+                "Erreur pendant la vérification :",
+                e
+            )
+
+        # Message périodique
+        maintenant_message = int(
+            temps_ecoule
+        )
+
+        if maintenant_message - dernier_message >= 10:
+
+            print(
+                f"Petit carré toujours indisponible..."
+                f" ({int(temps_ecoule)}s)"
+            )
+
+            dernier_message = maintenant_message
+
+        # Attente avant nouvelle vérification
+        attendre(
+            page,
+            INTERVALLE_VERIFICATION
+        )
 
 
 # ============================================================
@@ -718,7 +801,12 @@ def trouver_carre_gris(cellule):
 
 def cliquer_carre(cellule):
 
-    carre = trouver_carre_gris(
+    # ========================================================
+    # ATTENDRE QUE LE CARRE APPARAISSE
+    # ========================================================
+
+    carre = attendre_carre_gris(
+        cellule.page,
         cellule
     )
 
@@ -729,6 +817,10 @@ def cliquer_carre(cellule):
         )
 
         return False
+
+    # ========================================================
+    # CLIC UNE SEULE FOIS
+    # ========================================================
 
     try:
 
@@ -770,6 +862,11 @@ def cliquer_carre(cellule):
         print(
             "Erreur clic carré :",
             e
+        )
+
+        capture(
+            cellule.page,
+            "erreur_clic_carre.png"
         )
 
         return False
@@ -817,6 +914,11 @@ def valider_reservation(page):
             "Bouton VALIDER LA RÉSERVATION introuvable."
         )
 
+        capture(
+            page,
+            "validation_introuvable.png"
+        )
+
         return False
 
     print(
@@ -830,7 +932,10 @@ def valider_reservation(page):
         1
     )
 
-    # Deuxième validation
+    # ========================================================
+    # DEUXIEME VALIDATION
+    # ========================================================
+
     boutons = page.get_by_text(
         "VALIDER LA RÉSERVATION",
         exact=True
@@ -861,6 +966,11 @@ def valider_reservation(page):
 
         print(
             "Deuxième validation introuvable."
+        )
+
+        capture(
+            page,
+            "deuxieme_validation_introuvable.png"
         )
 
         return False
@@ -935,9 +1045,19 @@ def actualiser(page):
 
 def verifier_reservation(page):
 
-    texte = normaliser(
-        page.locator("body").inner_text()
-    )
+    try:
+
+        texte = normaliser(
+            page.locator("body").inner_text()
+        )
+
+    except:
+
+        print(
+            "Impossible de lire la page."
+        )
+
+        return False
 
     if "demande en attente de traitement" in texte:
 
@@ -962,38 +1082,65 @@ def verifier_reservation(page):
 
 
 # ============================================================
+# CALCUL DE LA DATE
+# ============================================================
+
+def calculer_date_reservation():
+
+    maintenant = datetime.now()
+
+    # --------------------------------------------------------
+    # Vendredi -> Lundi
+    # --------------------------------------------------------
+
+    if maintenant.weekday() == 4:
+
+        date_reservation = (
+            maintenant + timedelta(days=3)
+        )
+
+    # --------------------------------------------------------
+    # Samedi -> Lundi
+    # --------------------------------------------------------
+
+    elif maintenant.weekday() == 5:
+
+        date_reservation = (
+            maintenant + timedelta(days=2)
+        )
+
+    # --------------------------------------------------------
+    # Dimanche -> Lundi
+    # --------------------------------------------------------
+
+    elif maintenant.weekday() == 6:
+
+        date_reservation = (
+            maintenant + timedelta(days=1)
+        )
+
+    # --------------------------------------------------------
+    # Tous les autres jours
+    # --------------------------------------------------------
+
+    else:
+
+        date_reservation = (
+            maintenant + timedelta(days=1)
+        )
+
+    return maintenant, date_reservation
+
+
+# ============================================================
 # PROGRAMME PRINCIPAL
 # ============================================================
 
 def main():
 
-    maintenant = datetime.now()
-
-    # ========================================================
-    # CALCUL DE LA DATE À RÉSERVER
-    # ========================================================
-
-    # Lundi  -> Mardi
-    # Mardi  -> Mercredi
-    # Mercredi -> Jeudi
-    # Jeudi  -> Vendredi
-    # Vendredi -> Lundi
-    #
-    # Samedi / Dimanche ne sont normalement pas lancés.
-
-    if maintenant.weekday() == 4:
-
-        # Vendredi
-        date_reservation = (
-            maintenant + timedelta(days=3)
-        )
-
-    else:
-
-        # Tous les autres jours
-        date_reservation = (
-            maintenant + timedelta(days=1)
-        )
+    maintenant, date_reservation = (
+        calculer_date_reservation()
+    )
 
     print()
     print("========================================")
@@ -1002,7 +1149,7 @@ def main():
 
     print(
         "Aujourd'hui :",
-        maintenant.strftime("%d/%m/%Y")
+        maintenant.strftime("%d/%m/%Y %H:%M:%S")
     )
 
     print(
@@ -1057,8 +1204,9 @@ def main():
             # 1. OUVERTURE DU SITE
             # =================================================
 
+            print()
             print(
-                "\nOuverture du site..."
+                "Ouverture du site..."
             )
 
             page.goto(
@@ -1124,12 +1272,22 @@ def main():
                     "Champ identifiant introuvable."
                 )
 
+                capture(
+                    page,
+                    "identifiant_introuvable.png"
+                )
+
                 return
 
             if not password:
 
                 print(
                     "Champ mot de passe introuvable."
+                )
+
+                capture(
+                    page,
+                    "mot_de_passe_introuvable.png"
                 )
 
                 return
@@ -1210,16 +1368,30 @@ def main():
                     "Arrêt : cellule introuvable."
                 )
 
+                capture(
+                    page,
+                    "cellule_introuvable.png"
+                )
+
                 return
 
             # =================================================
             # 8. PETIT CARRE
             # =================================================
 
+            print()
+            print(
+                "Cellule trouvée."
+            )
+
+            print(
+                "Attente du petit carré gris..."
+            )
+
             if not cliquer_carre(cellule):
 
                 print(
-                    "Arrêt : petit carré introuvable."
+                    "Arrêt : petit carré indisponible."
                 )
 
                 return
@@ -1246,7 +1418,27 @@ def main():
             # 11. VERIFICATION
             # =================================================
 
-            verifier_reservation(page)
+            resultat = verifier_reservation(
+                page
+            )
+
+            if resultat:
+
+                print()
+                print(
+                    "BOT TERMINE AVEC SUCCES."
+                )
+
+            else:
+
+                print()
+                print(
+                    "BOT TERMINE MAIS LA CONFIRMATION"
+                )
+
+                print(
+                    "N'A PAS PU ETRE VERIFIEE."
+                )
 
             time.sleep(3)
 
@@ -1257,7 +1449,9 @@ def main():
             print("ERREUR")
             print("========================================")
 
-            print(e)
+            print(
+                repr(e)
+            )
 
             capture(
                 page,
