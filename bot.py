@@ -37,32 +37,54 @@ def attendre(page, secondes=1):
     page.wait_for_timeout(secondes * 1000)
 
 
+def calculer_date_reservation():
+    maintenant = datetime.now()
+    jour = maintenant.weekday()
+
+    # Vendredi -> lundi
+    if jour == 4:
+        return maintenant + timedelta(days=3)
+
+    # Samedi -> lundi
+    if jour == 5:
+        return maintenant + timedelta(days=2)
+
+    # Dimanche -> lundi
+    if jour == 6:
+        return maintenant + timedelta(days=1)
+
+    return maintenant + timedelta(days=1)
+
+
 def cliquer_valider(page):
     log("Recherche du bouton Valider...")
 
-    candidats = [
-        page.get_by_role("button", name="Valider", exact=True),
-        page.get_by_role("link", name="Valider", exact=True),
-        page.locator("input[type='submit']"),
-        page.locator("button"),
+    selectors = [
+        "button",
+        "input[type='submit']",
+        "input[type='button']",
+        "a",
     ]
 
-    for candidat in candidats:
+    for selector in selectors:
         try:
-            if candidat.count() == 0:
-                continue
+            elements = page.locator(selector)
 
-            for i in range(candidat.count()):
-                element = candidat.nth(i)
+            for i in range(elements.count()):
+                element = elements.nth(i)
 
                 if not element.is_visible():
                     continue
 
-                texte = normaliser(
-                    element.inner_text(timeout=1000)
-                    if element.evaluate("(e) => e.tagName") != "INPUT"
-                    else element.get_attribute("value") or ""
-                )
+                try:
+                    texte = normaliser(element.inner_text())
+                except Exception:
+                    texte = ""
+
+                if not texte:
+                    texte = normaliser(
+                        element.get_attribute("value") or ""
+                    )
 
                 if texte == "valider":
                     element.click()
@@ -76,33 +98,29 @@ def cliquer_valider(page):
 
 
 def ouvrir_reservation(page):
-    log("Recherche de la rubrique Réservation...")
+    log("Recherche de Réservation...")
 
-    candidats = [
-        page.get_by_text("Réservation", exact=True),
-        page.get_by_text("Reservation", exact=True),
-        page.locator("a"),
-        page.locator("button"),
-    ]
+    elements = page.locator(
+        "a, button, [role='button']"
+    )
 
-    for candidat in candidats:
-        try:
-            for i in range(candidat.count()):
-                element = candidat.nth(i)
+    try:
+        for i in range(elements.count()):
+            element = elements.nth(i)
 
-                if not element.is_visible():
-                    continue
+            if not element.is_visible():
+                continue
 
-                texte = normaliser(element.inner_text())
+            texte = normaliser(element.inner_text())
 
-                if texte in ("réservation", "reservation"):
-                    element.click()
-                    attendre(page, 2)
-                    log("Rubrique Réservation ouverte.")
-                    return True
+            if texte in ("réservation", "reservation"):
+                element.click()
+                attendre(page, 2)
+                log("Réservation ouverte.")
+                return True
 
-        except Exception:
-            continue
+    except Exception:
+        pass
 
     return False
 
@@ -128,7 +146,7 @@ def trouver_date(page, date_cible):
         "décembre",
     ]
 
-    textes = [
+    recherches = [
         f"{jour:02d}/{mois:02d}/{annee}",
         f"{jour}/{mois}/{annee}",
         f"{jour:02d}/{mois:02d}",
@@ -137,10 +155,10 @@ def trouver_date(page, date_cible):
         f"{jour} {mois_fr[mois]}",
     ]
 
-    for texte_recherche in textes:
-        cible = normaliser(texte_recherche)
+    elements = page.locator("td, th")
 
-        elements = page.locator("td, th, div, span")
+    for recherche in recherches:
+        recherche = normaliser(recherche)
 
         try:
             for i in range(elements.count()):
@@ -151,16 +169,14 @@ def trouver_date(page, date_cible):
 
                 texte = normaliser(element.inner_text())
 
-                if texte == cible:
-                    log(f"Date trouvée : {texte_recherche}")
+                if texte == recherche:
+                    log(f"Date trouvée : {recherche}")
                     return element
 
         except Exception:
             continue
 
-    # Dernier recours : rechercher uniquement le numéro du jour
-    elements = page.locator("td, th")
-
+    # Dernier recours : numéro du jour
     try:
         for i in range(elements.count()):
             element = elements.nth(i)
@@ -168,10 +184,8 @@ def trouver_date(page, date_cible):
             if not element.is_visible():
                 continue
 
-            texte = normaliser(element.inner_text())
-
-            if texte == str(jour):
-                log(f"Jour trouvé par numéro : {jour}")
+            if normaliser(element.inner_text()) == str(jour):
+                log(f"Jour trouvé : {jour}")
                 return element
 
     except Exception:
@@ -181,8 +195,6 @@ def trouver_date(page, date_cible):
 
 
 def trouver_ligne_midi(page):
-    log("Recherche de la ligne Midi...")
-
     lignes = page.locator("tr")
 
     try:
@@ -208,46 +220,52 @@ def trouver_cellule(ligne_midi, date_element):
     if not ligne_midi or not date_element:
         return None
 
-    # On récupère la colonne de la date dans le tableau.
     try:
-        cellule_date = date_element.locator("xpath=ancestor::td[1]")
+        cellule_date = date_element.locator(
+            "xpath=ancestor::td[1]"
+        )
 
         if cellule_date.count() == 0:
-            cellule_date = date_element.locator("xpath=ancestor::th[1]")
-
-        if cellule_date.count() > 0:
-            index = cellule_date.evaluate(
-                """
-                el => {
-                    const row = el.parentElement;
-                    return Array.from(row.children).indexOf(el);
-                }
-                """
+            cellule_date = date_element.locator(
+                "xpath=ancestor::th[1]"
             )
 
-            cellules = ligne_midi.locator("td, th")
+        if cellule_date.count() == 0:
+            return None
 
-            if index >= 0 and index < cellules.count():
-                return cellules.nth(index)
+        index = cellule_date.evaluate(
+            """
+            el => {
+                const parent = el.parentElement;
+                return Array.from(parent.children).indexOf(el);
+            }
+            """
+        )
 
-    except Exception:
-        pass
+        cellules = ligne_midi.locator("td, th")
+
+        if 0 <= index < cellules.count():
+            log(f"Cellule trouvée à la colonne {index}.")
+            return cellules.nth(index)
+
+    except Exception as e:
+        log(f"Erreur cellule : {e}")
 
     return None
 
 
-def trouver_carre_gris(cellule):
+def trouver_carre(cellule):
     if not cellule:
         return None
 
-    # Première méthode : checkbox HTML.
+    # Checkbox/radio
     try:
-        checkbox = cellule.locator(
+        elements = cellule.locator(
             "input[type='checkbox'], input[type='radio']"
         )
 
-        for i in range(checkbox.count()):
-            element = checkbox.nth(i)
+        for i in range(elements.count()):
+            element = elements.nth(i)
 
             if element.is_visible():
                 return element
@@ -255,21 +273,20 @@ def trouver_carre_gris(cellule):
     except Exception:
         pass
 
-    # Deuxième méthode : éléments cliquables.
-    selecteurs = [
-        "button",
+    # Éléments interactifs
+    selectors = [
         "[role='checkbox']",
         "[role='radio']",
-        "[role='button']",
+        "button",
         "label",
         "span",
         "div",
         "a",
     ]
 
-    for selecteur in selecteurs:
+    for selector in selectors:
         try:
-            elements = cellule.locator(selecteur)
+            elements = cellule.locator(selector)
 
             for i in range(elements.count()):
                 element = elements.nth(i)
@@ -285,7 +302,6 @@ def trouver_carre_gris(cellule):
                 largeur = box["width"]
                 hauteur = box["height"]
 
-                # Petit élément carré correspondant au sélecteur.
                 if (
                     8 <= largeur <= 60
                     and 8 <= hauteur <= 60
@@ -302,10 +318,10 @@ def trouver_carre_gris(cellule):
 def cliquer_carre(cellule):
     log("Recherche du carré de sélection...")
 
-    carre = trouver_carre_gris(cellule)
+    carre = trouver_carre(cellule)
 
     if not carre:
-        log("Carré de sélection introuvable.")
+        log("Carré introuvable.")
         return False
 
     try:
@@ -315,142 +331,141 @@ def cliquer_carre(cellule):
 
     try:
         carre.click(force=True)
-        log("Carré cliqué.")
+        log("Carré sélectionné.")
         return True
+
     except Exception as e:
-        log(f"Erreur lors du clic : {e}")
+        log(f"Erreur clic carré : {e}")
 
-    return False
+        try:
+            carre.evaluate(
+                """
+                el => el.click()
+                """
+            )
+            log("Carré sélectionné avec JavaScript.")
+            return True
+
+        except Exception:
+            return False
 
 
-def cliquer_bouton_texte(page, texte_recherche):
+def cliquer_texte(page, texte_recherche):
     cible = normaliser(texte_recherche)
 
-    elements = page.locator(
-        "button, input[type='button'], input[type='submit'], a"
-    )
+    selectors = [
+        "button",
+        "input[type='submit']",
+        "input[type='button']",
+        "a",
+    ]
 
-    try:
-        for i in range(elements.count()):
-            element = elements.nth(i)
+    for selector in selectors:
+        try:
+            elements = page.locator(selector)
 
-            if not element.is_visible():
-                continue
+            for i in range(elements.count()):
+                element = elements.nth(i)
 
-            try:
-                texte = normaliser(element.inner_text())
-            except Exception:
-                texte = ""
+                if not element.is_visible():
+                    continue
 
-            if not texte:
-                texte = normaliser(
-                    element.get_attribute("value") or ""
-                )
+                try:
+                    texte = normaliser(element.inner_text())
+                except Exception:
+                    texte = ""
 
-            if cible in texte:
-                element.click()
-                return True
+                if not texte:
+                    texte = normaliser(
+                        element.get_attribute("value") or ""
+                    )
 
-    except Exception:
-        pass
+                if cible in texte:
+                    element.click()
+                    return True
+
+        except Exception:
+            continue
 
     return False
 
 
 def valider_reservation(page):
-    log("Validation de la réservation...")
+    log("Première validation...")
 
-    # Première validation
-    if not cliquer_bouton_texte(page, "VALIDER LA RÉSERVATION"):
-        log("Première validation introuvable.")
+    if not cliquer_texte(
+        page,
+        "VALIDER LA RÉSERVATION"
+    ):
         return False
 
     attendre(page, 1)
 
-    # Deuxième validation dans la confirmation
-    if not cliquer_bouton_texte(page, "VALIDER LA RÉSERVATION"):
-        log("Deuxième validation introuvable.")
+    log("Deuxième validation...")
+
+    if not cliquer_texte(
+        page,
+        "VALIDER LA RÉSERVATION"
+    ):
         return False
 
     attendre(page, 2)
 
-    log("Réservation validée.")
     return True
 
 
 def actualiser(page):
     log("Actualisation...")
 
-    if cliquer_bouton_texte(page, "ACTUALISER"):
-        attendre(page, 2)
-        return True
-
-    return False
-
-
-def verifier_reservation(page):
     try:
-        texte = normalise_page(page)
-
-        if "demande en attente de traitement" in texte:
-            log("Demande en attente de traitement détectée.")
+        if cliquer_texte(page, "ACTUALISER"):
+            attendre(page, 2)
             return True
-
     except Exception:
         pass
 
     return False
 
 
-def normalise_page(page):
+def verifier(page):
     try:
-        return normaliser(page.locator("body").inner_text())
+        texte = normaliser(
+            page.locator("body").inner_text()
+        )
+
+        return (
+            "demande en attente de traitement"
+            in texte
+        )
+
     except Exception:
-        return ""
+        return False
 
 
-def calculer_date_reservation():
-    maintenant = datetime.now()
-    jour = maintenant.weekday()
-
-    # Vendredi -> lundi
-    if jour == 4:
-        date_cible = maintenant + timedelta(days=3)
-
-    # Samedi -> lundi
-    elif jour == 5:
-        date_cible = maintenant + timedelta(days=2)
-
-    # Dimanche -> lundi
-    elif jour == 6:
-        date_cible = maintenant + timedelta(days=1)
-
-    # Autres jours -> lendemain
-    else:
-        date_cible = maintenant + timedelta(days=1)
-
-    return date_cible
-
-
-def executer_reservation():
+def executer():
     if not IDENTIFIANT:
-        raise RuntimeError("ARD_IDENTIFIANT est absent.")
+        raise RuntimeError(
+            "Variable ARD_IDENTIFIANT absente."
+        )
 
     if not MOT_DE_PASSE:
-        raise RuntimeError("ARD_MOT_DE_PASSE est absent.")
+        raise RuntimeError(
+            "Variable ARD_MOT_DE_PASSE absente."
+        )
 
     date_cible = calculer_date_reservation()
 
     log(
-        f"Date cible : "
-        f"{date_cible.strftime('%d/%m/%Y')}"
+        "Date cible : "
+        + date_cible.strftime("%d/%m/%Y")
     )
 
+    # Mercredi, samedi et dimanche ne sont pas réservés.
     if date_cible.weekday() not in JOURS_AUTORISES:
-        log("Aucune réservation prévue pour cette journée.")
         return {
             "success": True,
-            "message": "Aucune réservation nécessaire."
+            "message": "Aucune réservation nécessaire.",
+            "date": date_cible.strftime("%d/%m/%Y"),
         }
 
     with sync_playwright() as p:
@@ -474,7 +489,8 @@ def executer_reservation():
         )
 
         try:
-            log("Ouverture du site ARD...")
+            log("Ouverture du site...")
+
             page.goto(
                 URL,
                 wait_until="domcontentloaded",
@@ -483,11 +499,11 @@ def executer_reservation():
 
             attendre(page, 2)
 
-            # Identifiant
+            # Recherche des champs
             inputs = page.locator("input")
 
-            champ_identifiant = None
-            champ_password = None
+            identifiant = None
+            mot_de_passe = None
 
             for i in range(inputs.count()):
                 element = inputs.nth(i)
@@ -499,28 +515,27 @@ def executer_reservation():
                     ).lower()
 
                     if type_input == "password":
-                        champ_password = element
-                    elif not champ_identifiant and type_input in (
-                        "text",
-                        "email",
-                    ):
-                        champ_identifiant = element
+                        mot_de_passe = element
+
+                    elif type_input in ("text", "email"):
+                        if identifiant is None:
+                            identifiant = element
 
                 except Exception:
                     continue
 
-            if not champ_identifiant:
+            if not identifiant:
                 raise RuntimeError(
                     "Champ identifiant introuvable."
                 )
 
-            if not champ_password:
+            if not mot_de_passe:
                 raise RuntimeError(
                     "Champ mot de passe introuvable."
                 )
 
-            champ_identifiant.fill(IDENTIFIANT)
-            champ_password.fill(MOT_DE_PASSE)
+            identifiant.fill(IDENTIFIANT)
+            mot_de_passe.fill(MOT_DE_PASSE)
 
             log("Identifiants remplis.")
 
@@ -529,26 +544,23 @@ def executer_reservation():
                     "Bouton Valider introuvable."
                 )
 
-            page.wait_for_load_state(
-                "domcontentloaded",
-                timeout=30000,
-            )
-
-            attendre(page, 2)
+            attendre(page, 3)
 
             if not ouvrir_reservation(page):
                 raise RuntimeError(
-                    "Rubrique Réservation introuvable."
+                    "Bouton Réservation introuvable."
                 )
+
+            attendre(page, 2)
 
             date_element = trouver_date(
                 page,
-                date_cible,
+                date_cible
             )
 
             if not date_element:
                 raise RuntimeError(
-                    "Date de réservation introuvable."
+                    "Date introuvable."
                 )
 
             ligne_midi = trouver_ligne_midi(page)
@@ -560,7 +572,7 @@ def executer_reservation():
 
             cellule = trouver_cellule(
                 ligne_midi,
-                date_element,
+                date_element
             )
 
             if not cellule:
@@ -582,17 +594,19 @@ def executer_reservation():
 
             actualiser(page)
 
-            reservee = verifier_reservation(page)
+            confirmation = verifier(page)
 
             return {
-                "success": reservee,
-                "date": date_cible.strftime("%d/%m/%Y"),
+                "success": confirmation,
+                "date": date_cible.strftime(
+                    "%d/%m/%Y"
+                ),
                 "message": (
                     "Réservation effectuée."
-                    if reservee
+                    if confirmation
                     else
-                    "Validation effectuée mais confirmation "
-                    "non détectée."
+                    "Validation effectuée, "
+                    "mais confirmation non détectée."
                 ),
             }
 
@@ -602,50 +616,43 @@ def executer_reservation():
 
 class handler(BaseHTTPRequestHandler):
 
+    def envoyer(self, status, data):
+        contenu = json.dumps(
+            data,
+            ensure_ascii=False
+        ).encode("utf-8")
+
+        self.send_response(status)
+
+        self.send_header(
+            "Content-Type",
+            "application/json; charset=utf-8"
+        )
+
+        self.send_header(
+            "Content-Length",
+            str(len(contenu))
+        )
+
+        self.end_headers()
+
+        self.wfile.write(contenu)
+
     def do_GET(self):
         try:
-            resultat = executer_reservation()
-
-            contenu = json.dumps(
-                resultat,
-                ensure_ascii=False
-            ).encode("utf-8")
-
-            self.send_response(200)
-            self.send_header(
-                "Content-Type",
-                "application/json; charset=utf-8"
-            )
-            self.send_header(
-                "Content-Length",
-                str(len(contenu))
-            )
-            self.end_headers()
-            self.wfile.write(contenu)
+            resultat = executer()
+            self.envoyer(200, resultat)
 
         except Exception as e:
-            log("ERREUR :")
             traceback.print_exc()
 
-            contenu = json.dumps(
+            self.envoyer(
+                500,
                 {
                     "success": False,
                     "error": str(e),
-                },
-                ensure_ascii=False
-            ).encode("utf-8")
-
-            self.send_response(500)
-            self.send_header(
-                "Content-Type",
-                "application/json; charset=utf-8"
+                }
             )
-            self.send_header(
-                "Content-Length",
-                str(len(contenu))
-            )
-            self.end_headers()
-            self.wfile.write(contenu)
 
     def do_POST(self):
         self.do_GET()
